@@ -46,13 +46,17 @@ return new class extends Migration
         Schema::create('custom_last_numbers', function (Blueprint $table) {
             $table->id();
             $table->bigInteger('tenant_id')->unsigned()->index();
-            $table->bigInteger('location_id')->unsigned()->nullable()->index();
+            $table->bigInteger('location_id')->unsigned()->default(0)->index();
             $table->string('table_name');
             $table->integer('year');
-            $table->integer('last_number')->default(1);
+            $table->integer('last_number')->default(0);
             $table->string('type');
             $table->timestamps();
-            $table->unique(['tenant_id', 'location_id', 'table_name', 'year']);
+            $table->timestamp('synchronized_at')->nullable();
+            $table->unique(
+                ['tenant_id', 'location_id', 'table_name', 'year'],
+                'custom_last_numbers_scope_unique'
+            );
         });
     }
 

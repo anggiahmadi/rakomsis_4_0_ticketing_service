@@ -16,6 +16,7 @@ return new class extends Migration
             $table->bigInteger('tenant_id')->unsigned()->index();
             $table->bigInteger('parent_id')->nullable()->unsigned()->index();
             $table->bigInteger('division_id')->nullable()->unsigned()->index();
+            $table->string('division_name')->nullable();
             $table->string('code');
             $table->string('name');
             $table->string('desc', 500)->nullable();

@@ -2,273 +2,266 @@
 
 namespace App\Http\Controllers;
 
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 abstract class Controller
 {
+    private const SEQUENCE_TOKENS = [
+        '#seq_rep_in_year',
+        '#seq_rep_in_year_with_4_digits',
+        '#seq_rep_in_year_with_5_digits',
+        '#seq_rep_in_year_with_6_digits',
+    ];
+
     public function getPerPage($page = 10)
     {
         return $page;
     }
 
+    public static function countLastNumberOfTable($table_name, $tenantId, $request, bool $lock = false)
+    {
+        $scope = ['tenant_id' => $tenantId] + self::numberingScope($table_name, $request);
+        $counterQuery = DB::table('custom_last_numbers')->where($scope);
+        $counter = ($lock ? $counterQuery->lockForUpdate() : $counterQuery)->first();
 
+        if ($counter && $counter->synchronized_at !== null) {
+            return (int) $counter->last_number;
+        }
+
+        $query = DB::table($table_name)->where('tenant_id', $tenantId)
+            ->where('created_at', '>=', now()->startOfYear())
+            ->where('created_at', '<', now()->addYear()->startOfYear());
+
+        if ($scope['location_id'] !== 0) {
+            $query->where('location_id', $scope['location_id']);
+        }
+
+        $count = 0;
+        $highest = 0;
+        $generator = self::customGenerator($table_name, $tenantId, $request, $lock);
+        $pattern = $generator ? self::sequencePattern($generator->code_format) : null;
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+        foreach ($query->select('code')->cursor() as $row) {
+            $count++;
+            if ($pattern && preg_match($pattern, $row->code, $matches)) {
+                $highest = max($highest, (int) $matches[1]);
+            }
+        }
+
+        return max($counter ? (int) $counter->last_number : 0, $count, $highest);
+    }
+
+    private static function numberingOption(Request $request, string $name): bool
+    {
+        $formats = $request->input('numbering_format');
+        if (is_string($formats)) {
+            $formats = json_decode($formats, true, 512, JSON_THROW_ON_ERROR);
+        }
+        if ($formats !== null && !is_array($formats)) {
+            throw new RuntimeException('The numbering format must be an array.');
+        }
+        foreach ($formats ?? [] as $format) {
+            if (($format['name'] ?? null) === $name) {
+                $value = filter_var($format['value'] ?? false, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+                if ($value === null) {
+                    throw new RuntimeException("Invalid value for numbering option $name.");
+                }
+                return $value;
+            }
+        }
+        return false;
+    }
+
+    private static function sequencePattern(string $format): ?string
+    {
+        $pattern = '';
+        $hasSequence = false;
+        foreach (explode(' ', trim($format)) as $part) {
+            if (in_array($part, self::SEQUENCE_TOKENS, true)) {
+                $pattern .= $hasSequence ? '(?:\d+)' : '(\d+)';
+                $hasSequence = true;
+            } elseif ($part === '#year') {
+                $pattern .= now()->format('Y');
+            } elseif ($part === '#year_2_digits') {
+                $pattern .= now()->format('y');
+            } elseif (str_starts_with($part, '#')) {
+                $pattern .= '.*?';
+            } else {
+                $pattern .= preg_quote($part, '~');
+            }
+        }
+        return $hasSequence ? '~^'.$pattern.'$~' : null;
+    }
+
+    private static function numberingScope($table, Request $request): array
+    {
+        $locationId = 0;
+        if (self::numberingOption($request, 'checking_location')) {
+            $locationId = $request->input('location_id');
+            if (!is_numeric($locationId) || (int) $locationId < 1) {
+                throw ValidationException::withMessages(['location_id' => "A location_id is required for $table numbering."]);
+            }
+            $locationId = (int) $locationId;
+        }
+
+        return [
+            'location_id' => $locationId,
+            'table_name' => $table,
+            'year' => now()->year,
+        ];
+    }
+
+    private static function customGenerator($table, $tenantId, Request $request, bool $lock = false)
+    {
+        $query = DB::table('custom_code_generators')->where('tenant_id', $tenantId)
+            ->where('table_name', $table);
+        if ($request->filled('type')) {
+            $query->where('type', $request->input('type'));
+        }
+        return ($lock ? $query->lockForUpdate() : $query)->first();
+    }
+
+    public static function hasCustomCodeGenerator($table, $tenantId, Request $request): bool
+    {
+        return self::customGenerator($table, $tenantId, $request) !== null;
+    }
+
+    public static function createWithGeneratedCode(string $modelClass, array $attributes, string $prefix, ?Request $request = null): Model
+    {
+        return DB::transaction(function () use ($modelClass, $attributes, $prefix, $request) {
+            $table = (new $modelClass)->getTable();
+            $tenantId = $attributes['tenant_id'];
+            $context = new Request(array_merge($request ? $request->all() : [], $attributes));
+            $generator = self::customGenerator($table, $tenantId, $context, true);
+
+            if ($generator) {
+                $context->merge(['numbering_format' => $generator->numbering_format]);
+                $scope = ['tenant_id' => $tenantId] + self::numberingScope($table, $context);
+                $lastNumber = self::countLastNumberOfTable($table, $tenantId, $context, true);
+                [$attributes['code'], $number] = self::generateCustomFormatCode($generator, $table, $prefix, $tenantId, $context, $lastNumber, true);
+
+                $counter = DB::table('custom_last_numbers')->where($scope);
+                if ($counter->lockForUpdate()->first()) {
+                    $counter->update(['last_number' => $number, 'type' => $generator->type, 'synchronized_at' => now(), 'updated_at' => now()]);
+                } else {
+                    DB::table('custom_last_numbers')->insert($scope + [
+                        'last_number' => $number,
+                        'type' => $generator->type,
+                        'synchronized_at' => now(),
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                }
+            }
+
+            return $modelClass::create($attributes);
+        });
+    }
+
+    /**
+     * Previews the next code without reserving it; the final code is assigned on insertion.
+     */
     public static function getMasterCode(string $table_name, string $prefix_name, int $tenantId, $request = null)
     {
-        $code = '';
-
-        $insideLoop = true;
-
-        $plusOnSeq = 0;
-
-        $checkCustomFormat = DB::table('custom_code_generators')->where('tenant_id', $tenantId)
-            ->where('table_name', $table_name)
-            ->first();
-
-        if ($checkCustomFormat) {
-            $request->merge(['numbering_format' => $checkCustomFormat->numbering_format]);
-
-            $arrayOfCodeFormat = explode(' ', $checkCustomFormat->code_format);
-
-            if (sizeof($arrayOfCodeFormat) > 0) {
-                while ($insideLoop) {
-                    for ($i = 0; $i < sizeof($arrayOfCodeFormat); $i++) {
-                        $code .= (substr($arrayOfCodeFormat[$i], 0, 1) == '#') ? self::generateVariableFormatCode(ltrim($arrayOfCodeFormat[$i], $arrayOfCodeFormat[$i][0]), $table_name, $tenantId, $prefix_name, $plusOnSeq, $request) : $arrayOfCodeFormat[$i];
-                    }
-
-                    $checkExisting = DB::table($table_name)
-                        ->where('tenant_id', $tenantId)
-                        ->where('code', $code);
-
-                    if ($request) {
-                        if ($request->location_id) {
-                            $checkExisting = $checkExisting->where('location_id', $request->location_id);
-                        }
-                    }
-
-                    $checkExisting = $checkExisting->first();
-
-                    if ($checkExisting) {
-                        $plusOnSeq++;
-                        $code = '';
-                    } else {
-                        $insideLoop = false;
-                    }
-                }
-            } else {
-                $code = self::generateDefaultFormatCode($table_name, $prefix_name, $tenantId);
-            }
-        } else {
-            $code = self::generateDefaultFormatCode($table_name, $prefix_name, $tenantId);
+        $request = $request ? clone $request : new Request;
+        $generator = self::customGenerator($table_name, $tenantId, $request);
+        if (!$generator) {
+            return self::generateDefaultFormatCode($table_name, $prefix_name, $tenantId);
         }
 
-        return $code;
+        $request->merge(['numbering_format' => $generator->numbering_format]);
+        $lastNumber = self::countLastNumberOfTable($table_name, $tenantId, $request);
+
+        return self::generateCustomFormatCode($generator, $table_name, $prefix_name, $tenantId, $request, $lastNumber)[0];
     }
 
-    private static function generateDefaultFormatCode(string $table_name, string $prefix_name, int $tenantId) : string
+    private static function generateCustomFormatCode($generator, $table, $prefix, $tenantId, Request $request, int $lastNumber, bool $lock = false): array
     {
-        $code = '';
-
-        $total_data = DB::table($table_name)->where('tenant_id', $tenantId);
-
-        $total_data = $total_data->count();
-
-        $sequence = $total_data + 1;
-
-        $check_unique_code = false;
-
-        while (!$check_unique_code) {
-            $code = $prefix_name . '-' . $sequence;
-
-            $get_detail_data = DB::table($table_name)
-                ->where('code', $code)
-                ->where('tenant_id', $tenantId)
-                ->first();
-
-            if ($get_detail_data == null) {
-                $check_unique_code = true;
-            } else {
-                $sequence++;
-                $check_unique_code = false;
-            }
+        $parts = explode(' ', trim($generator->code_format));
+        if (!array_intersect($parts, self::SEQUENCE_TOKENS)) {
+            throw new RuntimeException("The code format for $table must contain a yearly sequence.");
         }
 
-        return $code;
+        $offset = 0;
+        do {
+            $code = '';
+            foreach ($parts as $part) {
+                $code .= str_starts_with($part, '#')
+                    ? self::generateVariableFormatCode(substr($part, 1), $table, $prefix, $offset, $request, $lastNumber)
+                    : $part;
+            }
+            $existing = DB::table($table)->where('tenant_id', $tenantId)->where('code', $code);
+            $exists = $lock ? $existing->lockForUpdate()->first(['id']) !== null : $existing->exists();
+            $offset++;
+        } while ($exists);
+
+        return [$code, $lastNumber + $offset];
     }
 
-    private static function generateVariableFormatCode(string $var, string $table_name, int $tenantId, string $prefix_name, int $plusOnSeq = 0, $request = null)
+    private static function generateDefaultFormatCode(string $table_name, string $prefix_name, int $tenantId): string
+    {
+        $sequence = DB::table($table_name)->where('tenant_id', $tenantId)->count() + 1;
+
+        while (DB::table($table_name)->where('code', $prefix_name . '-' . $sequence)->where('tenant_id', $tenantId)->exists()) {
+            $sequence++;
+        }
+
+        return $prefix_name . '-' . $sequence;
+    }
+
+    private static function generateVariableFormatCode(string $var, string $table_name, string $prefix_name, int $plusOnSeq, Request $request, int $lastNumber)
     {
         switch ($var) {
             case 'date':
-                return date('d');
-                break;
+                return now()->format('d');
             case 'employee_code':
-                $code = '';
-
-                if ($request) {
-                    $code = $request->employee_code;
-                }
-
-                return $code;
-
-                break;
-            case 'is_renewal':
-                $code = '';
-
-                if ($request) {
-                    $code = ($request->is_renewal) ? 'RN-' : 'N-';
-                }
-
-                return $code;
-
-                break;
             case 'location_code':
-                $code = '';
-
-                if ($request) {
-                    $code = $request->location_code;
-                }
-
-                return $code;
-
-                break;
-            case 'month':
-                return date('m');
-                break;
-            case 'month_in_romawi':
-                switch (intval(date('m'))) {
-                    case 1:
-                        return 'I';
-                        break;
-                    case 2:
-                        return 'II';
-                        break;
-                    case 3:
-                        return 'III';
-                        break;
-                    case 4:
-                        return 'IV';
-                        break;
-                    case 5:
-                        return 'V';
-                        break;
-                    case 6:
-                        return 'VI';
-                        break;
-                    case 7:
-                        return 'VII';
-                        break;
-                    case 8:
-                        return 'VIII';
-                        break;
-                    case 9:
-                        return 'IX';
-                        break;
-                    case 10:
-                        return 'X';
-                        break;
-                    case 11:
-                        return 'XI';
-                        break;
-                    case 12:
-                        return 'XII';
-                        break;
-                }
-
-                break;
-            case 'prefix':
-                return ($prefix_name != null) ? $prefix_name : '';
-                break;
             case 'product_category_code':
-                $code = '';
-
-                if ($request) {
-                    $code = $request->product_category_code;
-                }
-
-                return $code;
-
-                break;
             case 'product_code':
-                $code = '';
-
-                if ($request) {
-                    $code = $request->product_code;
-                }
-
-                return $code;
-
-                break;
-            case 'seq_rep_in_year_with_4_digits':
-                $lastNumber = self::countLastNumberOfTable($table_name, $tenantId, $request);
-
-                $seq = 1 + $lastNumber + $plusOnSeq;
-
-                return self::getDigitsInNumber($seq);
-
-                break;
-            case 'seq_rep_in_year_with_5_digits':
-                $lastNumber = self::countLastNumberOfTable($table_name, $tenantId, $request);
-
-                $seq = 1 + $lastNumber + $plusOnSeq;
-
-                return self::getDigitsInNumber($seq, 5);
-
-                break;
-            case 'seq_rep_in_year_with_6_digits':
-                $lastNumber = self::countLastNumberOfTable($table_name, $tenantId, $request);
-
-                $seq = 1 + $lastNumber + $plusOnSeq;
-
-                return self::getDigitsInNumber($seq, 6);
-
-                break;
-            case 'seq_rep_in_year':
-                $lastNumber = self::countLastNumberOfTable($table_name, $tenantId, $request);
-
-                $seq = 1 + $lastNumber + $plusOnSeq;
-
-                return $seq;
-
-                break;
             case 'tenant_code':
-                return "TENANT-CODE";
-                break;
+                return self::requiredCodeVariable($request, $var, $table_name);
+            case 'is_renewal':
+                return $request->is_renewal ? 'RN-' : 'N-';
+            case 'month':
+                return now()->format('m');
+            case 'month_in_romawi':
+                return ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'][(int) now()->format('n') - 1];
+            case 'prefix':
+                return $prefix_name;
+            case 'seq_rep_in_year_with_4_digits':
+                return self::getDigitsInNumber(1 + $lastNumber + $plusOnSeq);
+            case 'seq_rep_in_year_with_5_digits':
+                return self::getDigitsInNumber(1 + $lastNumber + $plusOnSeq, 5);
+            case 'seq_rep_in_year_with_6_digits':
+                return self::getDigitsInNumber(1 + $lastNumber + $plusOnSeq, 6);
+            case 'seq_rep_in_year':
+                return 1 + $lastNumber + $plusOnSeq;
             case 'year':
-                return date('Y');
-                break;
+                return now()->format('Y');
             case 'year_2_digits':
-                return date('y');
-                break;
+                return now()->format('y');
             default:
-                return '';
-                break;
+                throw new RuntimeException("Unknown code variable $var for $table_name.");
         }
+    }
+
+    private static function requiredCodeVariable(Request $request, string $name, string $table): string
+    {
+        if (!$request->filled($name)) {
+            throw ValidationException::withMessages([$name => "A $name is required for $table numbering."]);
+        }
+
+        return (string) $request->input($name);
     }
 
     public static function getDigitsInNumber($number, $totalNumber = 4)
     {
-        $numberFormat = "";
-
-        $startNumber = 1;
-
-        if ($number < 10) {
-            $startNumber = 1;
-        } else if ($number >= 10 && $number < 100) {
-            $startNumber = 2;
-        } else if ($number >= 100 && $number < 1000) {
-            $startNumber = 3;
-        } else if ($number >= 1000 && $number < 10000) {
-            $startNumber = 4;
-        } else if ($number >= 10000 && $number < 100000) {
-            $startNumber = 5;
-        }
-
-        for ($i = $startNumber; $i < $totalNumber; $i++) {
-            $numberFormat .= "0";
-        }
-
-        $numberFormat .= $number;
-
-        return $numberFormat;
+        return str_pad((string) $number, $totalNumber, '0', STR_PAD_LEFT);
     }
 }

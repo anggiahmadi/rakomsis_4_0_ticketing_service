@@ -14,6 +14,7 @@ return new class extends Migration
         Schema::create('ticketings', function (Blueprint $table) {
             $table->id();
             $table->bigInteger('tenant_id')->unsigned()->index();
+            $table->bigInteger('previous_id')->nullable()->unsigned()->index();
             $table->bigInteger('asset_type_id')->nullable()->unsigned()->index();
             $table->bigInteger('asset_id')->nullable()->unsigned()->index();
             $table->bigInteger('division_id')->nullable()->unsigned()->index();
@@ -25,13 +26,13 @@ return new class extends Migration
             $table->bigInteger('customer_id')->nullable()->unsigned()->index();
             $table->bigInteger('employee_id')->nullable()->unsigned()->index();
             $table->bigInteger('vendor_id')->nullable()->unsigned()->index();
-            $table->bigInteger('previous_id')->nullable()->unsigned()->index();
             $table->enum('created_from', ['customer', 'employee', 'vendor'])->default('customer');
             $table->enum('created_to', ['customer', 'employee', 'vendor'])->default('employee');
             $table->enum('allotment', ['location', 'floor', 'room', 'asset', 'receive_order'])->default('location');
             $table->enum('status', ['open', 'on progress', 'resolved', 'closed', 'pending', 'rejected'])->default('open');
             $table->boolean('is_reopen')->default(false);
             $table->string('code');
+            $table->string('division_name')->nullable();
             $table->string('source')->nullable();
             $table->string('subject'); // Could be use as title
             $table->text('desc');
@@ -44,7 +45,6 @@ return new class extends Migration
             $table->boolean('is_finish')->default(false);
             $table->integer('total_reopen')->default(0);
             $table->string('rejected_reason')->nullable();
-            $table->boolean('is_sync')->default(false);
             $table->timestamps();
             $table->dateTime('response_at')->nullable();
             $table->dateTime('resolved_at')->nullable();

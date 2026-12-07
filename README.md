@@ -7,6 +7,10 @@
 <a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
 </p>
 
+## Ticketing numbering
+
+Tables with a `custom_code_generators` row (`ticketings`, `problems`) get their `code` generated automatically on POST, inside the insert transaction, from `custom_last_numbers`. `custom_last_numbers.last_number` is the last issued number (100 → next is 101). The counter is scoped by tenant, table and current year, plus `location_id` when `checking_location` is enabled (`0` = shared). The code endpoint (`getMasterCode`) is only a preview and does not consume a number; the code returned from the save is authoritative. A client-supplied `code` is replaced when a generator exists. Code formats must contain a `#seq_rep_in_year*` token.
+
 ## About Laravel
 
 Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
