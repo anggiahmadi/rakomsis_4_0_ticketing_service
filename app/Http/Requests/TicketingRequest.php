@@ -75,6 +75,8 @@ class TicketingRequest extends FormRequest
 
         $ticketing->problems()->sync($problemTicketing);
 
+        \App\Services\TicketingEventPublisher::publish('ticketing.created', $ticketing->load('problems')->toArray());
+
         return $ticketing;
     }
 
@@ -82,11 +84,17 @@ class TicketingRequest extends FormRequest
     {
         $this->validate($this->rules());
 
+        $wasResolved = $ticketing->status === 'resolved';
+
         $ticketing->update($this->all());
 
         $problemTicketing = $this->input('problem_ticketing', []);
 
         $ticketing->problems()->sync($problemTicketing);
+
+        if (!$wasResolved && $ticketing->status === 'resolved') {
+            \App\Services\TicketingEventPublisher::publish('ticketing.resolved', $ticketing->load('problems')->toArray());
+        }
 
         return $ticketing;
     }
