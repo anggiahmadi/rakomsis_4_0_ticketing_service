@@ -5,6 +5,7 @@ namespace App\Http\Requests;
 use Illuminate\Contracts\Validation\ValidationRule;
 use App\Http\Controllers\Controller;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class TicketingRequest extends FormRequest
 {
@@ -23,22 +24,22 @@ class TicketingRequest extends FormRequest
      */
     public function rules(): array
     {
-        return [
+        $rules = [
             'tenant_id' => 'required|integer',
             'asset_type_id' => 'nullable|integer',
             'asset_id' => 'nullable|integer',
-            'division_id' => 'nullable|integer',
+            'division_id' => ['nullable', 'integer', Rule::requiredIf(fn () => $this->input('created_to') === 'employee' && !$this->filled('employee_id'))],
             'location_id' => 'nullable|integer',
             'warehouse_id' => 'nullable|integer',
             'floor_id' => 'nullable|integer',
             'room_id' => 'nullable|integer',
             'receive_order_id' => 'nullable|integer',
-            'customer_id' => 'nullable|integer',
-            'employee_id' => 'nullable|integer',
-            'vendor_id' => 'nullable|integer',
+            'customer_id' => ['nullable', 'integer', 'required_if:created_from,customer', 'required_if:created_to,customer'],
+            'employee_id' => ['nullable', 'integer', Rule::requiredIf(fn () => $this->input('created_from') === 'employee' || ($this->input('created_to') === 'employee' && !$this->filled('division_id')))],
+            'vendor_id' => ['nullable', 'integer', 'required_if:created_from,vendor', 'required_if:created_to,vendor'],
             'previous_id' => 'nullable|integer',
             'created_from' => 'required|in:customer,employee,vendor',
-            'created_to' => 'required|in:customer,employee,vendor',
+            'created_to' => 'required|in:customer,employee,vendor|different:created_from',
             'allotment' => 'required|in:location,floor,room,asset,receive_order',
             'status' => 'required|in:open,on progress,resolved,closed,pending,rejected',
             'is_reopen' => 'boolean',
@@ -57,6 +58,8 @@ class TicketingRequest extends FormRequest
             'rejected_reason' => 'nullable|string',
             'problem_ticketing' => 'required|array',
         ];
+
+        return $rules;
     }
 
     private function hasGenerator(): bool
