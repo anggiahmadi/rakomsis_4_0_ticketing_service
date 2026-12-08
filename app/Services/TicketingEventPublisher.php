@@ -10,7 +10,7 @@ class TicketingEventPublisher
     public static function publish(string $channel, array $ticketing): void
     {
         try {
-            Redis::connection('ticketing_events')
+            Redis::connection('ticketing.created')
                 ->publish($channel, json_encode($ticketing, JSON_THROW_ON_ERROR));
         } catch (\Throwable $e) {
             Log::error('Failed to publish ticketing event to Redis.', [
