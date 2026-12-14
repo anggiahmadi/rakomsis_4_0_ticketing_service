@@ -35,6 +35,7 @@ class TaskUpdater
             'task_id' => 'required|integer|min:1',
             'data.id' => 'required|integer|min:1|same:task_id',
             'data.tenant_id' => 'required|integer|min:1',
+            'data.source' => 'required|string',
             'data.source_id' => 'required|integer|min:1',
             'data.status' => 'required|in:open,on progress,resolved,pending,reassign',
         ]);
