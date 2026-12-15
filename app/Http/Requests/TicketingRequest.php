@@ -4,11 +4,21 @@ namespace App\Http\Requests;
 
 use Illuminate\Contracts\Validation\ValidationRule;
 use App\Http\Controllers\Controller;
+use App\Traits\ApiResponser;
+use App\Traits\ConsumesExternalService;
+use App\Traits\FileHelper;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 
 class TicketingRequest extends FormRequest
 {
+    use FileHelper, ConsumesExternalService, ApiResponser;
+
+    public string $baseUri;
+
+    public string $secret;
     /**
      * Determine if the user is authorized to make this request.
      */
@@ -70,35 +80,206 @@ class TicketingRequest extends FormRequest
 
     public function store()
     {
-        $this->validate($this->rules());
+        $this->validate([
+            'code' => Rule::unique('ticketings')->where('tenant_id', $this->tenant_id),
+        ]);
 
-        $ticketing = Controller::createWithGeneratedCode(\App\Models\Ticketing::class, $this->all(), 'TCK', $this);
+        DB::beginTransaction();
 
-        $problemTicketing = $this->input('problem_ticketing', []);
+        try {
+            if (!empty($this->picture_1) && $this->checkBase64($this->picture_1)) {
+                $this->baseUri = config('services.files.base_uri');
 
-        $ticketing->problems()->sync($problemTicketing);
+                $this->secret = config('services.files.secret');
 
-        \App\Services\TicketingEventPublisher::publish('ticketing.created', $ticketing->load('problems')->toArray());
+                $uploadFiles = [
+                    "file_base64" => $this->picture_1,
+                    "file_purpose" => "ticketing",
+                    "tenant_id" => $this->tenant_id
+                ];
 
-        return $ticketing;
+                $returnRequest = (object) $this->performRequest('POST', '/api/uploads', $uploadFiles);
+
+                if ($returnRequest->status_code === 201) {
+                    $picturePath = $returnRequest->data;
+
+                    $this->merge(['picture_1' => $picturePath->data]);
+                } else {
+                    $this->merge(['picture_1' => null]);
+
+                    Log::error($returnRequest->data->message);
+
+                    return $this->errorResponse($returnRequest->data->message, $returnRequest->status_code);
+                }
+            }
+
+            if (!empty($this->picture_2) && $this->checkBase64($this->picture_2)) {
+                $this->baseUri = config('services.files.base_uri');
+
+                $this->secret = config('services.files.secret');
+
+                $uploadFiles = [
+                    "file_base64" => $this->picture_2,
+                    "file_purpose" => "ticketing",
+                    "tenant_id" => $this->tenant_id
+                ];
+
+                $returnRequest = (object) $this->performRequest('POST', '/api/uploads', $uploadFiles);
+
+                if ($returnRequest->status_code === 201) {
+                    $picturePath = $returnRequest->data;
+                    $this->merge(['picture_2' => $picturePath->data]);
+                } else {
+                    $this->merge(['picture_2' => null]);
+                    Log::error($returnRequest->data->message);
+                    return $this->errorResponse($returnRequest->data->message, $returnRequest->status_code);
+                }
+            }
+
+            if (!empty($this->picture_3) && $this->checkBase64($this->picture_3)) {
+                $this->baseUri = config('services.files.base_uri');
+
+                $this->secret = config('services.files.secret');
+
+                $uploadFiles = [
+                    "file_base64" => $this->picture_3,
+                    "file_purpose" => "ticketing",
+                    "tenant_id" => $this->tenant_id
+                ];
+
+                $returnRequest = (object) $this->performRequest('POST', '/api/uploads', $uploadFiles);
+
+                if ($returnRequest->status_code === 201) {
+                    $picturePath = $returnRequest->data;
+                    $this->merge(['picture_3' => $picturePath->data]);
+                } else {
+                    $this->merge(['picture_3' => null]);
+                    Log::error($returnRequest->data->message);
+                    return $this->errorResponse($returnRequest->data->message, $returnRequest->status_code);
+                }
+            }
+
+            $ticketing = Controller::createWithGeneratedCode(\App\Models\Ticketing::class, $this->all(), 'TCK', $this);
+
+            $problemTicketing = $this->input('problem_ticketing', []);
+
+            $ticketing->problems()->sync($problemTicketing);
+
+            \App\Services\TicketingEventPublisher::publish('ticketing.created', $ticketing->load('problems')->toArray());
+
+            DB::commit();
+
+            return $this->successResponse($ticketing, 201);
+        } catch (\Throwable $e) {
+            DB::rollBack();
+
+            throw $e;
+        }
     }
 
     public function update(\App\Models\Ticketing $ticketing)
     {
-        $this->validate($this->rules());
+        $this->validate([
+            'code' => Rule::unique('ticketings')->where('tenant_id', $this->tenant_id)->ignore($ticketing->id),
+        ]);
 
-        $wasResolved = $ticketing->status === 'resolved';
+        DB::beginTransaction();
 
-        $ticketing->update($this->all());
+        try {
+            if (!empty($this->picture_1) && $this->checkBase64($this->picture_1)) {
+                $this->baseUri = config('services.files.base_uri');
 
-        $problemTicketing = $this->input('problem_ticketing', []);
+                $this->secret = config('services.files.secret');
 
-        $ticketing->problems()->sync($problemTicketing);
+                $uploadFiles = [
+                    "file_base64" => $this->picture_1,
+                    "file_purpose" => "ticketing",
+                    "tenant_id" => $this->tenant_id,
+                    "exising_file" => ($ticketing->picture_1 != null) ? $ticketing->picture_1 : ""
+                ];
 
-        if (!$wasResolved && $ticketing->status === 'resolved') {
-            \App\Services\TicketingEventPublisher::publish('ticketing.resolved', $ticketing->load('problems')->toArray());
+                $returnRequest = (object) $this->performRequest('POST', '/api/uploads', $uploadFiles);
+
+                if ($returnRequest->status_code === 201) {
+                    $picturePath = $returnRequest->data;
+
+                    $this->merge(['picture_1' => $picturePath->data]);
+                } else {
+                    $this->merge(['picture_1' => null]);
+
+                    Log::error($returnRequest->data->message);
+
+                    return $this->errorResponse($returnRequest->data->message, $returnRequest->status_code);
+                }
+            }
+
+            if (!empty($this->picture_2) && $this->checkBase64($this->picture_2)) {
+                $this->baseUri = config('services.files.base_uri');
+
+                $this->secret = config('services.files.secret');
+
+                $uploadFiles = [
+                    "file_base64" => $this->picture_2,
+                    "file_purpose" => "ticketing",
+                    "tenant_id" => $this->tenant_id,
+                    "exising_file" => ($ticketing->picture_2 != null) ? $ticketing->picture_2 : ""
+                ];
+
+                $returnRequest = (object) $this->performRequest('POST', '/api/uploads', $uploadFiles);
+
+                if ($returnRequest->status_code === 201) {
+                    $picturePath = $returnRequest->data;
+                    $this->merge(['picture_2' => $picturePath->data]);
+                } else {
+                    $this->merge(['picture_2' => null]);
+                    Log::error($returnRequest->data->message);
+                    return $this->errorResponse($returnRequest->data->message, $returnRequest->status_code);
+                }
+            }
+
+            if (!empty($this->picture_3) && $this->checkBase64($this->picture_3)) {
+                $this->baseUri = config('services.files.base_uri');
+
+                $this->secret = config('services.files.secret');
+
+                $uploadFiles = [
+                    "file_base64" => $this->picture_3,
+                    "file_purpose" => "ticketing",
+                    "tenant_id" => $this->tenant_id,
+                    "exising_file" => ($ticketing->picture_3 != null) ? $ticketing->picture_3 : ""
+                ];
+
+                $returnRequest = (object) $this->performRequest('POST', '/api/uploads', $uploadFiles);
+
+                if ($returnRequest->status_code === 201) {
+                    $picturePath = $returnRequest->data;
+                    $this->merge(['picture_3' => $picturePath->data]);
+                } else {
+                    $this->merge(['picture_3' => null]);
+                    Log::error($returnRequest->data->message);
+                    return $this->errorResponse($returnRequest->data->message, $returnRequest->status_code);
+                }
+            }
+
+            $wasResolved = $ticketing->status === 'resolved';
+
+            $ticketing->update($this->all());
+
+            $problemTicketing = $this->input('problem_ticketing', []);
+
+            $ticketing->problems()->sync($problemTicketing);
+
+            if (!$wasResolved && $ticketing->status === 'resolved') {
+                \App\Services\TicketingEventPublisher::publish('ticketing.resolved', $ticketing->load('problems')->toArray());
+            }
+
+            DB::commit();
+
+            return $this->successResponse($ticketing, 201);
+        } catch (\Throwable $e) {
+            DB::rollBack();
+
+            throw $e;
         }
-
-        return $ticketing;
     }
 }
