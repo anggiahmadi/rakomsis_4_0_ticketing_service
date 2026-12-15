@@ -32,7 +32,7 @@ class TicketingController extends Controller
      */
     public function store(TicketingRequest $request)
     {
-        return $this->successResponse($request->store(), Response::HTTP_CREATED);
+        return $request->store();
     }
 
     /**
@@ -50,7 +50,7 @@ class TicketingController extends Controller
      */
     public function update(TicketingRequest $request, string $id)
     {
-        return $this->successResponse($request->update($id), Response::HTTP_CREATED);
+        return $request->update($id);
     }
 
     /**
