@@ -9,27 +9,44 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redis;
 
-#[Signature('app:subscribe-task-updates')]
-#[Description('Command description')]
+#[Signature('task-updates:subscribe')]
+#[Description('Subscribe to task form updates and synchronize checklist result status')]
 class SubscribeTaskUpdates extends Command
 {
-    protected $signature = 'task-updates:subscribe';
-
-    protected $description = 'Subscribe to task form updates and synchronize checklist result status';
-
     public function handle(TaskUpdater $updater): int
     {
+        ini_set('default_socket_timeout', '-1');
+
         $this->info('Listening on Redis channel: task update');
 
-        Redis::connection('task_events')->subscribe(
-            ['task update'],
-            fn (string $message) => $updater->handle($message),
-        );
+        while (true) {
+            try {
+                $redis = Redis::connection('task_events');
 
-        Log::error('Task update subscription ended unexpectedly.');
+                $redis->client()->setOption(\Redis::OPT_READ_TIMEOUT, -1);
 
-        $this->error('Task update subscription ended unexpectedly.');
+                $redis->subscribe(
+                    ['task update'],
+                    function (string $message) use ($updater) {
+                        Log::info('Task update received', ['message' => $message]);
 
-        return self::FAILURE;
+                        try {
+                            $updater->handle($message);
+                        } catch (\Throwable $e) {
+                            Log::error('Failed to process task update.', [
+                                'message' => $message,
+                                'exception' => $e,
+                            ]);
+                        }
+                    },
+                );
+            } catch (\Throwable $e) {
+                Log::warning('Task update subscription dropped, reconnecting.', [
+                    'error' => $e->getMessage(),
+                ]);
+                $this->warn('Connection dropped, reconnecting in 3s...');
+                sleep(3);
+            }
+        }
     }
 }
