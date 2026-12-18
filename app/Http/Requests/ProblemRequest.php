@@ -78,9 +78,12 @@ class ProblemRequest extends FormRequest
         return $problem;
     }
 
-    public function update(Problem $problem)
+    public function update($id)
     {
-        $this->validate([
+
+        $problem = Problem::findOrFail($id);
+
+         $this->validate([
             'code' => Rule::unique('problems')->where('tenant_id', $this->tenant_id)->ignore($problem->id)
         ]);
 

@@ -48,7 +48,7 @@ class ProblemController extends Controller
     /**
      * Update the specified resource in storage.
      */
-    public function update(ProblemRequest $request, string $id)
+    public function update(ProblemRequest $request, $id)
     {
         return $this->successResponse($request->update($id), Response::HTTP_CREATED);
     }
