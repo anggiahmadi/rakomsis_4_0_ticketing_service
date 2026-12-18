@@ -94,7 +94,7 @@ class ProblemController extends Controller
         $request->validate(['tenant_id' => 'required|integer']);
 
         return $this->successResponse(
-            Controller::getMasterCode('problem', 'P', $request->tenant_id, $request)
+            Controller::getMasterCode('problems', 'P', $request->tenant_id, $request)
         );
     }
 
