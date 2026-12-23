@@ -28,5 +28,6 @@ Route::controller(TicketingController::class)->group(function () {
     Route::post('ticketings', 'store')->middleware('auth.access');
     Route::put('ticketings/{id}', 'update')->middleware('auth.access');
     Route::put('ticketings/{id}/restore', 'restore')->middleware('auth.access');
+    Route::put('ticketings/{id}/rating', 'rating')->middleware('auth.access');
     Route::delete('ticketings/{id}', 'destroy')->middleware('auth.access');
 });

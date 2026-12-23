@@ -207,4 +207,31 @@ class TicketingController extends Controller
             ->filterColumn('subject', fn($q, $k) => $q->where('subject', 'like', "%{$k}%"))
             ->filterColumn('desc', fn($q, $k) => $q->where('desc', 'like', "%{$k}%"))
             ->toJson();
-    }}
+    }
+    
+
+    public function restore($id)
+    {
+        $data = Ticketing::withTrashed()->findOrFail($id);
+
+        $data->restore();
+
+        return $this->successResponse("Successfully restore data");
+    }
+
+    public function rating(Request $request, $id)
+    {
+        $request->validate([
+            'rating' => 'required|integer|min:1|max:5',
+        ]);
+        
+        $data = Ticketing::findOrFail($id);
+
+        $data->rating = $request->rating;
+        
+        $data->save();
+
+        return $this->successResponse("Successfully updated rating");
+    }
+    
+}
