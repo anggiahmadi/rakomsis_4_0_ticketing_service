@@ -224,10 +224,14 @@ class TicketingController extends Controller
         $request->validate([
             'rating' => 'required|integer|min:1|max:5',
         ]);
-        
+
         $data = Ticketing::findOrFail($id);
 
         $data->rating = $request->rating;
+
+        $data->is_finish = 1;
+
+        $data->closed_at = now();
         
         $data->save();
 
